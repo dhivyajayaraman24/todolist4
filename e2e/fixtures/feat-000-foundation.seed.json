@@ -1,0 +1,39 @@
+{
+  "tasks": [
+    {
+      "id": "seed-starter-task-confirm-friday-supply-delivery",
+      "title": "Confirm Friday's supply delivery",
+      "status": "open"
+    },
+    {
+      "id": "seed-starter-task-restock-receipt-rolls",
+      "title": "Restock receipt rolls at the counter",
+      "status": "open"
+    },
+    {
+      "id": "seed-starter-task-update-holiday-hours-sign",
+      "title": "Update the holiday hours sign",
+      "status": "open"
+    },
+    {
+      "id": "seed-starter-task-send-week-invoices",
+      "title": "Send this week's invoices",
+      "status": "completed"
+    },
+    {
+      "id": "seed-starter-task-check-stockroom-inventory",
+      "title": "Check the stockroom inventory",
+      "status": "completed"
+    }
+  ],
+  "scenarios": {
+    "FAC-001": [],
+    "FAC-002": [
+      "seed-starter-task-confirm-friday-supply-delivery",
+      "seed-starter-task-restock-receipt-rolls",
+      "seed-starter-task-update-holiday-hours-sign",
+      "seed-starter-task-send-week-invoices",
+      "seed-starter-task-check-stockroom-inventory"
+    ]
+  }
+}
