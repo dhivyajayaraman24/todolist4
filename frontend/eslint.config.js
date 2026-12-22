@@ -14,6 +14,11 @@ export default [
       },
       globals: {
         document: 'readonly',
+        Event: 'readonly',
+        fetch: 'readonly',
+        HTMLInputElement: 'readonly',
+        URLSearchParams: 'readonly',
+        window: 'readonly',
       },
     },
     rules: {
@@ -25,7 +30,12 @@ export default [
     files: ['**/*.test.{js,jsx}'],
     languageOptions: {
       globals: {
+        afterEach: 'readonly',
+        beforeEach: 'readonly',
+        describe: 'readonly',
         expect: 'readonly',
+        global: 'readonly',
+        jest: 'readonly',
         test: 'readonly',
       },
     },

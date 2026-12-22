@@ -50,6 +50,63 @@ class Settings(BaseSettings):
         default=False,
         alias="SHOW_LOGIN_CREDENTIALS",
     )
+    auth_provider_mode: str = Field(
+        default="disabled",
+        alias="AUTH_PROVIDER_MODE",
+    )
+    auth_provider_name: str = Field(
+        default="work-directory",
+        alias="AUTH_PROVIDER_NAME",
+    )
+    auth_provider_tenant: str | None = Field(
+        default=None,
+        alias="AUTH_PROVIDER_TENANT",
+    )
+    auth_client_id: str | None = Field(default=None, alias="AUTH_CLIENT_ID")
+    auth_client_secret: str | None = Field(
+        default=None,
+        alias="AUTH_CLIENT_SECRET",
+    )
+    auth_authorize_url: str | None = Field(
+        default=None,
+        alias="AUTH_AUTHORIZE_URL",
+    )
+    auth_token_url: str | None = Field(default=None, alias="AUTH_TOKEN_URL")
+    auth_userinfo_url: str | None = Field(
+        default=None,
+        alias="AUTH_USERINFO_URL",
+    )
+    auth_jwks_url: str | None = Field(default=None, alias="AUTH_JWKS_URL")
+    auth_membership_url: str | None = Field(
+        default=None,
+        alias="AUTH_MEMBERSHIP_URL",
+    )
+    auth_issuer: str | None = Field(default=None, alias="AUTH_ISSUER")
+    auth_audience: str | None = Field(default=None, alias="AUTH_AUDIENCE")
+    auth_redirect_uri: str | None = Field(
+        default=None,
+        alias="AUTH_REDIRECT_URI",
+    )
+    auth_timeout_seconds: float = Field(
+        default=5.0,
+        alias="AUTH_TIMEOUT_SECONDS",
+    )
+    backup_health_status: str = Field(
+        default="unknown",
+        alias="BACKUP_HEALTH_STATUS",
+    )
+    simulated_provider_email: str = Field(
+        default="owner@example.com",
+        alias="SIMULATED_PROVIDER_EMAIL",
+    )
+    simulated_provider_subject: str = Field(
+        default="local-owner",
+        alias="SIMULATED_PROVIDER_SUBJECT",
+    )
+    simulated_provider_status: str = Field(
+        default="active",
+        alias="SIMULATED_PROVIDER_STATUS",
+    )
 
     @field_validator("app_environment")
     @classmethod
@@ -57,6 +114,16 @@ class Settings(BaseSettings):
         """Normalize the environment label used by deployment checks."""
         if value is None:
             return None
+        return value.strip().lower()
+
+    @field_validator(
+        "auth_provider_mode",
+        "backup_health_status",
+        "simulated_provider_status",
+    )
+    @classmethod
+    def normalize_label(cls, value: str) -> str:
+        """Normalize small enum-like settings from the environment."""
         return value.strip().lower()
 
     @computed_field
@@ -87,6 +154,23 @@ class Settings(BaseSettings):
     def is_sqlite(self) -> bool:
         """Return whether the resolved database URL points at SQLite."""
         return self.sqlalchemy_database_url.startswith("sqlite")
+
+    @property
+    def is_hosted(self) -> bool:
+        """Return whether the app is running in a hosted environment."""
+        return self.app_environment in HOSTED_ENVIRONMENTS
+
+    @property
+    def simulated_provider_allowed(self) -> bool:
+        """Return whether local automation may use simulated federation."""
+        return not self.is_hosted
+
+    @property
+    def safe_auth_redirect_uri(self) -> str:
+        """Return the fixed same-origin callback path or configured URL."""
+        if self.auth_redirect_uri:
+            return self.auth_redirect_uri
+        return "/api/auth/callback"
 
     def _ensure_fallback_allowed(self) -> None:
         if self.app_environment in HOSTED_ENVIRONMENTS:

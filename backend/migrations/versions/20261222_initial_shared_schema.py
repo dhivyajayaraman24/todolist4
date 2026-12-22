@@ -61,6 +61,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Text(), primary_key=True),
         sa.Column("provider_name", sa.Text(), nullable=False),
         sa.Column("provider_subject", sa.Text(), nullable=False),
+        sa.Column("tenant_id", sa.Text(), nullable=True),
         sa.Column(
             "account_id",
             sa.Text(),
@@ -71,6 +72,17 @@ def upgrade() -> None:
         sa.Column("identity_provenance", sa.Text(), nullable=False),
         sa.Column("verification_state", sa.Text(), nullable=True),
         sa.Column("verification_nonce", sa.Text(), nullable=True),
+        sa.Column("membership_status", sa.Text(), nullable=True),
+        sa.Column(
+            "last_successful_verification_at",
+            sa.DateTime(timezone=True),
+            nullable=True,
+        ),
+        sa.Column(
+            "inactive_recognized_at",
+            sa.DateTime(timezone=True),
+            nullable=True,
+        ),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -113,6 +125,7 @@ def upgrade() -> None:
         sa.Column("provider_subject", sa.Text(), nullable=True),
         sa.Column("verification_state", sa.Text(), nullable=True),
         sa.Column("verification_nonce", sa.Text(), nullable=True),
+        sa.Column("csrf_token_digest", sa.Text(), nullable=True),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -127,6 +140,22 @@ def upgrade() -> None:
     )
 
     op.create_table(
+        "auth_flow_state",
+        sa.Column("state_digest", sa.Text(), primary_key=True),
+        sa.Column("nonce", sa.Text(), nullable=False),
+        sa.Column("code_verifier", sa.Text(), nullable=False),
+        sa.Column("return_path", sa.Text(), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("used_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("CURRENT_TIMESTAMP"),
+        ),
+    )
+
+    op.create_table(
         "seed_bookkeeping",
         sa.Column("seed_key", sa.Text(), primary_key=True),
         sa.Column(
@@ -138,10 +167,55 @@ def upgrade() -> None:
         sa.Column("details", sa.Text(), nullable=True),
     )
 
+    op.create_table(
+        "audit_event",
+        sa.Column("id", sa.Text(), primary_key=True),
+        sa.Column("event_type", sa.Text(), nullable=False),
+        sa.Column("reason", sa.Text(), nullable=False),
+        sa.Column(
+            "account_id",
+            sa.Text(),
+            sa.ForeignKey("preview_account.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column(
+            "provider_identity_id",
+            sa.Text(),
+            sa.ForeignKey("provider_identity.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column(
+            "task_id",
+            sa.Text(),
+            sa.ForeignKey("task.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column(
+            "occurred_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("CURRENT_TIMESTAMP"),
+        ),
+        sa.Column("metadata", sa.Text(), nullable=True),
+        sa.CheckConstraint(
+            "event_type IN ("
+            "'access_denied', 'task_created', 'task_completed'"
+            ")"
+        ),
+    )
+    op.create_index(
+        "ix_audit_event_type_occurred",
+        "audit_event",
+        ["event_type", "occurred_at"],
+    )
+
 
 def downgrade() -> None:
     """Drop the initial shared schema."""
+    op.drop_index("ix_audit_event_type_occurred", table_name="audit_event")
+    op.drop_table("audit_event")
     op.drop_table("seed_bookkeeping")
+    op.drop_table("auth_flow_state")
     op.drop_index(
         "ix_server_session_digest_active",
         table_name="server_session",

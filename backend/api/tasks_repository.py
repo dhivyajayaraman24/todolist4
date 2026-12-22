@@ -6,10 +6,11 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import TextClause
 
 OPEN_STATUS = "open"
 COMPLETED_STATUS = "completed"
@@ -32,6 +33,31 @@ class CompletionResult:
 
     task: TaskRecord | None
     transitioned: bool
+
+
+@dataclass(frozen=True)
+class TaskListOrderingPolicy:
+    """Named seam for the provisional task-list ordering policy."""
+
+    name: str = "status_group_then_created"
+
+
+TASK_LIST_ORDERING_POLICY = TaskListOrderingPolicy()
+TASK_LIST_QUERIES: dict[str, TextClause] = {
+    "status_group_then_created": text(
+        """
+        SELECT id, title, status, created_at, completed_at
+        FROM task
+        ORDER BY
+            CASE status
+                WHEN 'open' THEN 0
+                ELSE 1
+            END,
+            created_at,
+            id
+        """
+    ),
+}
 
 
 class TasksRepository:
@@ -67,18 +93,7 @@ class TasksRepository:
     async def list_tasks(self) -> list[TaskRecord]:
         """List tasks with open items before completed items."""
         result = await self.session.execute(
-            text(
-                """
-                SELECT id, title, status, created_at, completed_at
-                FROM task
-                ORDER BY
-                    CASE status
-                        WHEN 'open' THEN 0
-                        ELSE 1
-                    END,
-                    id
-                """
-            )
+            TASK_LIST_QUERIES[TASK_LIST_ORDERING_POLICY.name]
         )
         return [_task_from_mapping(row) for row in result.mappings().all()]
 
@@ -101,6 +116,7 @@ class TasksRepository:
 
     async def complete_task(self, task_id: str) -> CompletionResult:
         """Mark an open task completed once and return the stored row."""
+        stored_task_id = await self._resolve_task_id(task_id)
         completed_at = datetime.now(UTC)
         result = await self.session.execute(
             text(
@@ -113,13 +129,13 @@ class TasksRepository:
                 """
             ),
             {
-                "id": task_id,
+                "id": stored_task_id,
                 "completed_at": completed_at,
                 "completed_status": COMPLETED_STATUS,
                 "open_status": OPEN_STATUS,
             },
         )
-        task = await self.get_task(task_id)
+        task = await self.get_task(stored_task_id)
         return CompletionResult(
             task=task,
             transitioned=result.rowcount == 1,
@@ -151,7 +167,7 @@ class TasksRepository:
         if result.mappings().one_or_none() is not None:
             return False
 
-        task_id = f"seed-{seed_key}"
+        task_id = str(uuid5(NAMESPACE_URL, f"simpletodo:{seed_key}"))
         completed_at = (
             datetime.now(UTC) if status == COMPLETED_STATUS else None
         )
@@ -182,6 +198,45 @@ class TasksRepository:
             },
         )
         return True
+
+    async def _resolve_task_id(self, task_id: str) -> str:
+        """Resolve seed bookkeeping keys while preserving UUID task IDs."""
+        seed_keys = [task_id]
+        if task_id.startswith("seed-"):
+            seed_keys.append(task_id.removeprefix("seed-"))
+
+        for seed_key in seed_keys:
+            stored_task_id = await self._task_id_for_seed_key(seed_key)
+            if stored_task_id is not None:
+                return stored_task_id
+        return task_id
+
+    async def _task_id_for_seed_key(self, seed_key: str) -> str | None:
+        """Return the stored task ID for a seed bookkeeping key."""
+        result = await self.session.execute(
+            text(
+                """
+                SELECT details
+                FROM seed_bookkeeping
+                WHERE seed_key = :seed_key
+                """
+            ),
+            {"seed_key": seed_key},
+        )
+        row = result.mappings().one_or_none()
+        if row is None:
+            return None
+        details = row["details"]
+        if not isinstance(details, str):
+            return None
+        try:
+            payload = json.loads(details)
+        except json.JSONDecodeError:
+            return None
+        stored_task_id = payload.get("taskId")
+        if not isinstance(stored_task_id, str) or not stored_task_id:
+            return None
+        return stored_task_id
 
 
 def _task_from_mapping(row: Any) -> TaskRecord:
