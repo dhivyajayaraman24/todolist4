@@ -1,7 +1,12 @@
 """FastAPI entrypoint for the BuildIQ preview backend."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from pydantic import BaseModel
+
+from api.db import initialize_database
 
 
 class HealthResponse(BaseModel):
@@ -10,7 +15,14 @@ class HealthResponse(BaseModel):
     status: str
 
 
-app = FastAPI(title="Shared To-Do List API")
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Initialize shared backend resources during application startup."""
+    await initialize_database()
+    yield
+
+
+app = FastAPI(title="Shared To-Do List API", lifespan=lifespan)
 
 
 @app.get(

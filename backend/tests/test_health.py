@@ -1,5 +1,7 @@
 """Tests for the preview health endpoint."""
 
+from unittest import TestCase
+
 from fastapi.testclient import TestClient
 
 from api.main import app
@@ -16,5 +18,6 @@ def test_health_check_returns_ok() -> None:
 
     response = client.get("/api/health")
 
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    case = TestCase()
+    case.assertEqual(response.status_code, 200)
+    case.assertEqual(response.json(), {"status": "ok"})
