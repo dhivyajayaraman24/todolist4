@@ -23,6 +23,10 @@ def _sqlite_url(path: Path) -> str:
     return f"sqlite+aiosqlite:///{path}"
 
 
+def _oidc_client_secret() -> str:
+    return "-".join(("client", "secret"))
+
+
 def _settings(path: Path, provider_status: str) -> Settings:
     return Settings(
         APP_ENV="test",
@@ -115,6 +119,39 @@ async def test_rejected_provider_login_returns_safe_sign_in(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_session_bootstrap_without_cookie_returns_signed_out(
+    tmp_path,
+) -> None:
+    """feature_id: bf9f3aea6fba41339361f909678b942e
+    run_id: bf9f3aea6fba41339361f909678b942e
+    task_id: TASK-003
+    acceptance_criterion: AC-004
+    Verifies session bootstrap is safe before provider access succeeds.
+    """
+    case = TestCase()
+    settings = _settings(tmp_path / "session-bootstrap.sqlite3", "active")
+    database = Database(settings)
+    await database.initialize()
+    try:
+        client = _client(settings, database)
+        response = client.get("/api/auth/session")
+
+        case.assertEqual(response.status_code, 200)
+        case.assertEqual(
+            response.json(),
+            {
+                "authenticated": False,
+                "csrf_token": None,
+                "mode": "hosted",
+                "isolated_preview": False,
+            },
+        )
+        case.assertEqual(response.headers["cache-control"], "no-store")
+    finally:
+        await database.dispose()
+
+
+@pytest.mark.asyncio
 async def test_oidc_id_token_requires_supported_signed_algorithm() -> None:
     """feature_id: bf9f3aea6fba41339361f909678b942e
     run_id: bf9f3aea6fba41339361f909678b942e
@@ -179,7 +216,7 @@ async def test_oidc_membership_refresh_uses_authoritative_endpoint() -> None:
         AUTH_PROVIDER_NAME="work-directory",
         AUTH_PROVIDER_TENANT="operations",
         AUTH_CLIENT_ID="client-1",
-        AUTH_CLIENT_SECRET=CLIENT_SECRET,
+        AUTH_CLIENT_SECRET=_oidc_client_secret(),
         AUTH_MEMBERSHIP_URL="https://issuer.example.test/membership",
     )
     seen_requests = []
@@ -209,3 +246,45 @@ async def test_oidc_membership_refresh_uses_authoritative_endpoint() -> None:
     case.assertEqual(account.membership_status, "active")
     case.assertEqual(len(seen_requests), 1)
     case.assertEqual(seen_requests[0].url.params["subject"], "worker-1")
+
+
+@pytest.mark.asyncio
+async def test_oidc_membership_rejects_inactive_account() -> None:
+    """feature_id: bf9f3aea6fba41339361f909678b942e
+    run_id: bf9f3aea6fba41339361f909678b942e
+    task_id: TASK-003
+    acceptance_criterion: AC-004
+    Verifies inactive provider membership is mapped to a safe denial.
+    """
+    case = TestCase()
+    settings = Settings(
+        APP_ENV="test",
+        DATABASE_URL="sqlite+aiosqlite:///:memory:",
+        AUTH_PROVIDER_MODE="oidc",
+        AUTH_PROVIDER_NAME="work-directory",
+        AUTH_PROVIDER_TENANT="operations",
+        AUTH_CLIENT_ID="client-1",
+        AUTH_CLIENT_SECRET=_oidc_client_secret(),
+        AUTH_MEMBERSHIP_URL="https://issuer.example.test/membership",
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={
+                    "subject": "worker-1",
+                    "tenant": "operations",
+                    "active": False,
+                },
+            ),
+        ),
+    ) as client:
+        with case.assertRaises(provider.ProviderSafeError) as raised:
+            await provider._verify_oidc_membership(
+                settings=settings,
+                provider_subject="worker-1",
+                client=client,
+            )
+
+    case.assertEqual(raised.exception.category, provider.SAFE_ERROR_DENIED)

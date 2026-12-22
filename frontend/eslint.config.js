@@ -14,6 +14,9 @@ export default [
       },
       globals: {
         document: 'readonly',
+        fetch: 'readonly',
+        URLSearchParams: 'readonly',
+        window: 'readonly',
       },
     },
     rules: {
