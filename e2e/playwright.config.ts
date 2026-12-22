@@ -6,7 +6,7 @@ const backendCommand = [
   'cd ../backend',
   'if [ ! -x .venv/bin/python ]; then python3 -m venv .venv; fi',
   '.venv/bin/python -m pip install -r requirements.txt',
-  'PREVIEW_MODE=true APP_ENV=preview SHOW_LOGIN_CREDENTIALS=true SEED_INITIAL_LOGIN=true SEED_ADMIN_EMAIL=reviewer@example.com SEED_ADMIN_PASSWORD=preview-password SEED_ADMIN_ROLE=reviewer DATABASE_URL=sqlite:///$(pwd)/../e2e/.tmp/preview.sqlite3 .venv/bin/python -m uvicorn api.main:app --host 127.0.0.1 --port 8000',
+  'PREVIEW_MODE=false APP_ENV=test AUTH_PROVIDER_MODE=simulated AUTH_PROVIDER_NAME=work-directory AUTH_PROVIDER_TENANT=operations SIMULATED_PROVIDER_STATUS=active SIMULATED_PROVIDER_EMAIL=owner@example.com SIMULATED_PROVIDER_SUBJECT=local-owner DATABASE_URL=sqlite:///$(pwd)/../e2e/.tmp/preview.sqlite3 .venv/bin/python -m uvicorn api.main:app --host 127.0.0.1 --port 8000',
 ].join(' && ');
 
 const frontendCommand = [
