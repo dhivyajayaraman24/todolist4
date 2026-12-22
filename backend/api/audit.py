@@ -10,6 +10,8 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.telemetry import current_request_id
+
 AUDIT_ACCESS_DENIED = "access_denied"
 AUDIT_TASK_CREATED = "task_created"
 AUDIT_TASK_COMPLETED = "task_completed"
@@ -72,7 +74,12 @@ class AuditRepository:
 
 def _safe_metadata(metadata: dict[str, str] | None) -> str | None:
     if not metadata:
-        return None
+        metadata = {}
+    else:
+        metadata = dict(metadata)
+    request_id = current_request_id()
+    if request_id is not None:
+        metadata.setdefault("request_id", request_id)
     safe_items: dict[str, str] = {}
     for key, value in metadata.items():
         if _safe_label(key) and _safe_label(value):
@@ -83,4 +90,9 @@ def _safe_metadata(metadata: dict[str, str] | None) -> str | None:
 
 
 def _safe_label(value: Any) -> bool:
-    return isinstance(value, str) and value.replace("_", "").isalnum()
+    allowed = {"_", "-", ".", ":"}
+    if not isinstance(value, str) or not value:
+        return False
+    return (
+        all(character.isalnum() or character in allowed for character in value)
+    )

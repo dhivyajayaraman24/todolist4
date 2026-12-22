@@ -1,26 +1,38 @@
 """FastAPI entrypoint for the BuildIQ preview backend."""
 
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import router as auth_router
-from api.db import initialize_database
+from api.db import get_session, initialize_database
 from api.preview_auth import router as preview_router
 from api.settings import get_settings
 from api.tasks import SafeErrorResponse
 from api.tasks import router as tasks_router
+from api.telemetry import (
+    TelemetryMiddleware,
+    record_backup_health,
+    record_db_health,
+)
 
 
 class HealthResponse(BaseModel):
     """Health check response body."""
 
     status: str
+
+
+SessionDependency = Annotated[AsyncSession, Depends(get_session)]
 
 
 @asynccontextmanager
@@ -31,6 +43,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Shared To-Do List API", lifespan=lifespan)
+app.add_middleware(TelemetryMiddleware)
 
 app.include_router(auth_router)
 if get_settings().preview_mode:
@@ -90,8 +103,22 @@ async def sqlalchemy_exception_handler(
     response_model=HealthResponse,
     summary="Health check",
 )
-async def health_check() -> HealthResponse:
+async def health_check(session: SessionDependency) -> HealthResponse:
     """Return service health for preview smoke checks."""
+    start = time.perf_counter()
+    try:
+        await session.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        record_db_health(
+            "unreachable",
+            round((time.perf_counter() - start) * 1000, 3),
+        )
+        raise
+    record_db_health(
+        "reachable",
+        round((time.perf_counter() - start) * 1000, 3),
+    )
+    record_backup_health(get_settings().backup_health_status)
     return HealthResponse(status="ok")
 
 

@@ -23,6 +23,7 @@ from api.membership import (
     require_csrf_token,
 )
 from api.tasks_repository import TaskRecord, TasksRepository
+from api.telemetry import record_list_growth
 
 router = APIRouter()
 SessionDependency = Annotated[AsyncSession, Depends(get_session)]
@@ -67,6 +68,12 @@ async def list_tasks(
     response.headers["Cache-Control"] = "no-store"
     repository = TasksRepository(session)
     tasks = await repository.list_tasks()
+    record_list_growth(
+        open_count=sum(1 for task in tasks if task.status == "open"),
+        completed_count=sum(
+            1 for task in tasks if task.status == "completed"
+        ),
+    )
     return [_task_response(task) for task in tasks]
 
 

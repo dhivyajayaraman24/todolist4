@@ -91,6 +91,10 @@ class Settings(BaseSettings):
         default=5.0,
         alias="AUTH_TIMEOUT_SECONDS",
     )
+    backup_health_status: str = Field(
+        default="unknown",
+        alias="BACKUP_HEALTH_STATUS",
+    )
     simulated_provider_email: str = Field(
         default="owner@example.com",
         alias="SIMULATED_PROVIDER_EMAIL",
@@ -112,7 +116,11 @@ class Settings(BaseSettings):
             return None
         return value.strip().lower()
 
-    @field_validator("auth_provider_mode", "simulated_provider_status")
+    @field_validator(
+        "auth_provider_mode",
+        "backup_health_status",
+        "simulated_provider_status",
+    )
     @classmethod
     def normalize_label(cls, value: str) -> str:
         """Normalize small enum-like settings from the environment."""

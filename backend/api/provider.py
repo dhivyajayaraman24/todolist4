@@ -14,6 +14,7 @@ import jwt
 from jwt import InvalidTokenError, PyJWKSet
 
 from api.settings import Settings
+from api.telemetry import provider_check
 
 SAFE_ERROR_DENIED = "denied"
 SAFE_ERROR_UNAVAILABLE = "verification_unavailable"
@@ -99,17 +100,18 @@ async def verify_callback(
     code_verifier: str,
 ) -> ProviderAccount:
     """Validate a provider callback and return membership evidence."""
-    if settings.auth_provider_mode == "simulated":
-        _ensure_simulated_allowed(settings)
-        return _verify_simulated(settings, code)
-    if settings.auth_provider_mode == "oidc":
-        return await _verify_oidc(
-            settings=settings,
-            code=code,
-            nonce=nonce,
-            code_verifier=code_verifier,
-        )
-    raise ProviderSafeError(SAFE_ERROR_UNAVAILABLE)
+    with provider_check("callback", settings.auth_provider_name):
+        if settings.auth_provider_mode == "simulated":
+            _ensure_simulated_allowed(settings)
+            return _verify_simulated(settings, code)
+        if settings.auth_provider_mode == "oidc":
+            return await _verify_oidc(
+                settings=settings,
+                code=code,
+                nonce=nonce,
+                code_verifier=code_verifier,
+            )
+        raise ProviderSafeError(SAFE_ERROR_UNAVAILABLE)
 
 
 async def verify_membership(
@@ -119,15 +121,16 @@ async def verify_membership(
     provider_subject: str,
 ) -> ProviderAccount:
     """Recheck active membership for task authorization."""
-    if settings.auth_provider_mode == "simulated":
-        _ensure_simulated_allowed(settings)
-        return _verify_simulated(settings, "simulated-active")
-    if settings.auth_provider_mode == "oidc":
-        return await _verify_oidc_membership(
-            settings=settings,
-            provider_subject=provider_subject,
-        )
-    raise ProviderSafeError(SAFE_ERROR_UNAVAILABLE)
+    with provider_check("membership", provider_name):
+        if settings.auth_provider_mode == "simulated":
+            _ensure_simulated_allowed(settings)
+            return _verify_simulated(settings, "simulated-active")
+        if settings.auth_provider_mode == "oidc":
+            return await _verify_oidc_membership(
+                settings=settings,
+                provider_subject=provider_subject,
+            )
+        raise ProviderSafeError(SAFE_ERROR_UNAVAILABLE)
 
 
 def pkce_challenge(code_verifier: str) -> str:
