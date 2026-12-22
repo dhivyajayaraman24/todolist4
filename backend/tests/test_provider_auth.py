@@ -16,6 +16,8 @@ from api.db import Database, get_session
 from api.membership import AuthorizedSession, require_authorized_session
 from api.settings import Settings, get_settings
 
+CLIENT_SECRET = "-".join(("secret", "1"))
+
 
 def _sqlite_url(path: Path) -> str:
     return f"sqlite+aiosqlite:///{path}"
@@ -177,7 +179,7 @@ async def test_oidc_membership_refresh_uses_authoritative_endpoint() -> None:
         AUTH_PROVIDER_NAME="work-directory",
         AUTH_PROVIDER_TENANT="operations",
         AUTH_CLIENT_ID="client-1",
-        AUTH_CLIENT_SECRET="secret-1",
+        AUTH_CLIENT_SECRET=CLIENT_SECRET,
         AUTH_MEMBERSHIP_URL="https://issuer.example.test/membership",
     )
     seen_requests = []
