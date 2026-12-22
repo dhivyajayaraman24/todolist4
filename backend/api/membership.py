@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -17,6 +18,7 @@ from api.session_store import SessionRecord, SessionStore, _coerce_utc_datetime
 from api.settings import Settings, get_settings
 
 POSITIVE_REUSE_WINDOW = timedelta(minutes=5)
+ProviderMembershipVerifier = Callable[..., Awaitable[provider.ProviderAccount]]
 SessionDependency = Annotated[AsyncSession, Depends(get_session)]
 SettingsDependency = Annotated[Settings, Depends(get_settings)]
 SessionCookie = Annotated[str | None, Cookie(alias=SESSION_COOKIE_NAME)]
@@ -31,9 +33,28 @@ class AuthorizedSession:
     isolated_preview: bool
 
 
+def get_current_time() -> datetime:
+    """Return the current UTC time for authorization checks."""
+    return datetime.now(UTC)
+
+
+def get_provider_membership_verifier() -> ProviderMembershipVerifier:
+    """Return the provider membership verifier for access checks."""
+    return provider.verify_membership
+
+
+CurrentTimeDependency = Annotated[datetime, Depends(get_current_time)]
+ProviderMembershipVerifierDependency = Annotated[
+    ProviderMembershipVerifier,
+    Depends(get_provider_membership_verifier),
+]
+
+
 async def require_authorized_session(
     session: SessionDependency,
     settings: SettingsDependency,
+    current_time: CurrentTimeDependency,
+    verify_membership: ProviderMembershipVerifierDependency,
     identifier: SessionCookie = None,
 ) -> AuthorizedSession:
     """Require a valid app session and active provider membership."""
@@ -88,11 +109,12 @@ async def require_authorized_session(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
     if _positive_evidence_is_fresh(
         identity.last_successful_verification_at,
+        current_time,
     ):
         return AuthorizedSession(record=record, isolated_preview=False)
 
     try:
-        account = await provider.verify_membership(
+        account = await verify_membership(
             settings=settings,
             provider_name=identity.provider_name,
             provider_subject=identity.provider_subject,
@@ -105,7 +127,7 @@ async def require_authorized_session(
                 tenant_id=identity.tenant_id,
                 email=identity.email,
                 membership_status="inactive",
-                verified_at=datetime.now(UTC),
+                verified_at=current_time,
             )
             await store.invalidate_provider_sessions(identity.id)
             await _record_access_denial(
@@ -154,11 +176,15 @@ async def require_csrf_token(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
 
 
-def _positive_evidence_is_fresh(value: object) -> bool:
+def _positive_evidence_is_fresh(
+    value: object,
+    current_time: datetime | None = None,
+) -> bool:
     if value is None:
         return False
     verified_at = _coerce_utc_datetime(value)
-    return datetime.now(UTC) - verified_at <= POSITIVE_REUSE_WINDOW
+    now = current_time or datetime.now(UTC)
+    return now - verified_at <= POSITIVE_REUSE_WINDOW
 
 
 async def _raise_access_denied(
