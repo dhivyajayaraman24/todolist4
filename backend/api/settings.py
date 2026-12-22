@@ -26,6 +26,30 @@ class Settings(BaseSettings):
     database_url: str | None = Field(default=None, alias="DATABASE_URL")
     app_environment: str | None = Field(default=None, alias="APP_ENV")
     preview_mode: bool = Field(default=False, alias="PREVIEW_MODE")
+    seed_admin_email: str | None = Field(
+        default=None,
+        alias="SEED_ADMIN_EMAIL",
+    )
+    seed_admin_password: str | None = Field(
+        default=None,
+        alias="SEED_ADMIN_PASSWORD",
+    )
+    seed_admin_role: str | None = Field(
+        default=None,
+        alias="SEED_ADMIN_ROLE",
+    )
+    seed_initial_login: bool = Field(
+        default=False,
+        alias="SEED_INITIAL_LOGIN",
+    )
+    seed_admin_force_reset: bool = Field(
+        default=False,
+        alias="SEED_ADMIN_FORCE_RESET",
+    )
+    show_login_credentials: bool = Field(
+        default=False,
+        alias="SHOW_LOGIN_CREDENTIALS",
+    )
 
     @field_validator("app_environment")
     @classmethod

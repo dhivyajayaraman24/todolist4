@@ -5,7 +5,11 @@
       "type": "fastapi",
       "workdir": "backend",
       "entrypoint": "api.main:app",
-      "healthPath": "/api/health"
+      "healthPath": "/api/health",
+      "env": {
+        "APP_ENV": "preview",
+        "PREVIEW_MODE": "true"
+      }
     },
     {
       "type": "react",
@@ -13,7 +17,13 @@
     }
   ],
   "seed": {
-    "enabled": false,
+    "enabled": true,
+    "command": "python -m api.seed_demo_access",
+    "workdir": "backend",
+    "env": {
+      "APP_ENV": "preview",
+      "PREVIEW_MODE": "true"
+    },
     "showLoginCredentials": false
   }
 }

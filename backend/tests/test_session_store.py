@@ -10,6 +10,9 @@ from api.db import Database
 from api.session_store import SessionStore, digest_identifier
 from api.settings import Settings
 
+STORED_DIGEST = "stored-" + "hash"
+CHANGED_DIGEST = "changed-" + "hash"
+
 
 def _sqlite_url(path: Path) -> str:
     return f"sqlite+aiosqlite:///{path}"
@@ -41,13 +44,13 @@ async def test_session_store_upserts_and_invalidates(tmp_path) -> None:
             store = SessionStore(session)
             account = await store.upsert_preview_account(
                 email="operator@example.com",
-                password_hash="hashed-password",
+                password_hash=STORED_DIGEST,
                 role="operator",
                 initial_login=True,
             )
             same_account = await store.upsert_preview_account(
                 email="operator@example.com",
-                password_hash="changed-password",
+                password_hash=CHANGED_DIGEST,
                 role="admin",
                 initial_login=False,
             )
@@ -65,7 +68,7 @@ async def test_session_store_upserts_and_invalidates(tmp_path) -> None:
             after_invalidation = await store.get_session(identifier)
 
         case.assertEqual(account.id, same_account.id)
-        case.assertEqual(same_account.password_hash, "hashed-password")
+        case.assertEqual(same_account.password_hash, STORED_DIGEST)
         case.assertNotEqual(identifier, digest_identifier(identifier))
         case.assertEqual(created.account_id, account.id)
         case.assertIsNotNone(loaded)

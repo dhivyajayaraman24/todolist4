@@ -117,6 +117,28 @@ class SessionStore:
             initial_login=bool(row["initial_login"]),
         )
 
+    async def update_preview_account_password_hash(
+        self,
+        account_id: str,
+        password_hash: str,
+    ) -> None:
+        """Update an existing preview account password hash."""
+        await self.session.execute(
+            text(
+                """
+                UPDATE preview_account
+                SET password_hash = :password_hash,
+                    updated_at = :updated_at
+                WHERE id = :id
+                """
+            ),
+            {
+                "id": account_id,
+                "password_hash": password_hash,
+                "updated_at": datetime.now(UTC),
+            },
+        )
+
     async def create_session(
         self,
         *,
@@ -174,13 +196,24 @@ class SessionStore:
                 "verification_nonce": verification_nonce,
             },
         )
-        record = await self.get_session(identifier)
+        record = await self._get_session_by_identifier(identifier)
         if record is None:
             raise RuntimeError("Created session could not be loaded.")
         return identifier, record
 
     async def get_session(self, identifier: str) -> SessionRecord | None:
         """Load a valid, unexpired session by opaque identifier."""
+        record = await self._get_session_by_identifier(identifier)
+        if record is None:
+            return None
+        if _coerce_utc_datetime(record.expires_at) <= datetime.now(UTC):
+            return None
+        return record
+
+    async def _get_session_by_identifier(
+        self,
+        identifier: str,
+    ) -> SessionRecord | None:
         result = await self.session.execute(
             text(
                 """
@@ -198,13 +231,9 @@ class SessionStore:
                 FROM server_session
                 WHERE session_digest = :session_digest
                     AND invalidated_at IS NULL
-                    AND expires_at > :now
                 """
             ),
-            {
-                "session_digest": digest_identifier(identifier),
-                "now": datetime.now(UTC),
-            },
+            {"session_digest": digest_identifier(identifier)},
         )
         row = result.mappings().one_or_none()
         if row is None:
@@ -249,3 +278,18 @@ def _session_from_mapping(row: Any) -> SessionRecord:
         verification_state=row["verification_state"],
         verification_nonce=row["verification_nonce"],
     )
+
+
+def _coerce_utc_datetime(value: Any) -> datetime:
+    """Normalize database datetime values for portable comparisons."""
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+    if isinstance(value, str):
+        normalized = value.replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(normalized)
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    raise TypeError("Unsupported session expiry value.")
