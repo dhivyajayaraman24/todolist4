@@ -102,3 +102,33 @@ async def test_session_store_ignores_expired_sessions(tmp_path) -> None:
         TestCase().assertIsNone(loaded)
     finally:
         await database.dispose()
+
+
+@pytest.mark.asyncio
+async def test_auth_flow_state_is_consumed_once(tmp_path) -> None:
+    """feature_id: bf9f3aea6fba41339361f909678b942e
+    run_id: bf9f3aea6fba41339361f909678b942e
+    task_id: TASK-001
+    acceptance_criterion: AC-001
+    Verifies provider callback state cannot be replayed after consumption.
+    """
+    case = TestCase()
+    database = await _create_database(tmp_path / "auth-flow.sqlite3")
+    try:
+        async with database.transaction() as session:
+            store = SessionStore(session)
+            await store.create_auth_flow_state(
+                state="state-1",
+                nonce="nonce-1",
+                code_verifier="verifier-1",
+                return_path="/",
+                expires_at=datetime.now(UTC) + timedelta(minutes=10),
+            )
+            first = await store.consume_auth_flow_state("state-1")
+            second = await store.consume_auth_flow_state("state-1")
+
+        case.assertIsNotNone(first)
+        case.assertEqual(first.nonce, "nonce-1")
+        case.assertIsNone(second)
+    finally:
+        await database.dispose()

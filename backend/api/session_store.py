@@ -38,6 +38,32 @@ class SessionRecord:
     provider_subject: str | None
     verification_state: str | None
     verification_nonce: str | None
+    csrf_token_digest: str | None
+
+
+@dataclass(frozen=True)
+class AuthFlowRecord:
+    """A pending provider redirect initiation binding."""
+
+    state: str
+    nonce: str
+    code_verifier: str
+    return_path: str
+    expires_at: Any
+
+
+@dataclass(frozen=True)
+class ProviderIdentityRecord:
+    """Authoritative provider identity and membership evidence."""
+
+    id: str
+    provider_name: str
+    provider_subject: str
+    tenant_id: str | None
+    email: str | None
+    membership_status: str | None
+    last_successful_verification_at: Any | None
+    inactive_recognized_at: Any | None
 
 
 class SessionStore:
@@ -201,6 +227,296 @@ class SessionStore:
             raise RuntimeError("Created session could not be loaded.")
         return identifier, record
 
+    async def create_auth_flow_state(
+        self,
+        *,
+        state: str,
+        nonce: str,
+        code_verifier: str,
+        return_path: str,
+        expires_at: datetime,
+    ) -> None:
+        """Persist a provider initiation binding until callback."""
+        await self.session.execute(
+            text(
+                """
+                INSERT INTO auth_flow_state (
+                    state_digest,
+                    nonce,
+                    code_verifier,
+                    return_path,
+                    expires_at
+                )
+                VALUES (
+                    :state_digest,
+                    :nonce,
+                    :code_verifier,
+                    :return_path,
+                    :expires_at
+                )
+                """
+            ),
+            {
+                "state_digest": digest_identifier(state),
+                "nonce": nonce,
+                "code_verifier": code_verifier,
+                "return_path": return_path,
+                "expires_at": expires_at,
+            },
+        )
+
+    async def consume_auth_flow_state(
+        self,
+        state: str,
+    ) -> AuthFlowRecord | None:
+        """Atomically consume an unexpired provider initiation binding."""
+        now = datetime.now(UTC)
+        result = await self.session.execute(
+            text(
+                """
+                UPDATE auth_flow_state
+                SET used_at = :used_at
+                WHERE state_digest = :state_digest
+                    AND used_at IS NULL
+                    AND expires_at >= :now
+                RETURNING state_digest, nonce, code_verifier, return_path,
+                    expires_at
+                """
+            ),
+            {
+                "state_digest": digest_identifier(state),
+                "now": now,
+                "used_at": now,
+            },
+        )
+        row = result.mappings().one_or_none()
+        if row is None:
+            return None
+        return AuthFlowRecord(
+            state=state,
+            nonce=row["nonce"],
+            code_verifier=row["code_verifier"],
+            return_path=row["return_path"],
+            expires_at=row["expires_at"],
+        )
+
+    async def upsert_provider_identity(
+        self,
+        *,
+        provider_name: str,
+        provider_subject: str,
+        tenant_id: str | None,
+        email: str | None,
+        membership_status: str,
+        verified_at: datetime,
+    ) -> ProviderIdentityRecord:
+        """Persist provider evidence without letting stale positives win."""
+        existing = await self.get_provider_identity(
+            provider_name=provider_name,
+            provider_subject=provider_subject,
+        )
+        if existing is None:
+            identity_id = str(uuid4())
+            await self.session.execute(
+                text(
+                    """
+                    INSERT INTO provider_identity (
+                        id,
+                        provider_name,
+                        provider_subject,
+                        tenant_id,
+                        email,
+                        identity_provenance,
+                        verification_state,
+                        membership_status,
+                        last_successful_verification_at,
+                        inactive_recognized_at
+                    )
+                    VALUES (
+                        :id,
+                        :provider_name,
+                        :provider_subject,
+                        :tenant_id,
+                        :email,
+                        'provider',
+                        'verified',
+                        :membership_status,
+                        :last_successful_verification_at,
+                        :inactive_recognized_at
+                    )
+                    """
+                ),
+                {
+                    "id": identity_id,
+                    "provider_name": provider_name,
+                    "provider_subject": provider_subject,
+                    "tenant_id": tenant_id,
+                    "email": email,
+                    "membership_status": membership_status,
+                    "last_successful_verification_at": (
+                        verified_at if membership_status == "active" else None
+                    ),
+                    "inactive_recognized_at": (
+                        verified_at
+                        if membership_status == "inactive"
+                        else None
+                    ),
+                },
+            )
+            loaded = await self.get_provider_identity_by_id(identity_id)
+            if loaded is None:
+                raise RuntimeError("Provider identity could not be loaded.")
+            return loaded
+
+        update_allowed = membership_status == "active"
+        if existing.inactive_recognized_at is not None and update_allowed:
+            inactive_at = _coerce_utc_datetime(
+                existing.inactive_recognized_at,
+            )
+            update_allowed = verified_at > inactive_at
+        if membership_status == "inactive" or update_allowed:
+            await self.session.execute(
+                text(
+                    """
+                    UPDATE provider_identity
+                    SET tenant_id = :tenant_id,
+                        email = :email,
+                        verification_state = 'verified',
+                        membership_status = :membership_status,
+                        last_successful_verification_at =
+                            :last_successful_verification_at,
+                        inactive_recognized_at = :inactive_recognized_at,
+                        updated_at = :updated_at
+                    WHERE id = :id
+                    """
+                ),
+                {
+                    "id": existing.id,
+                    "tenant_id": tenant_id,
+                    "email": email,
+                    "membership_status": membership_status,
+                    "last_successful_verification_at": (
+                        verified_at if membership_status == "active" else None
+                    ),
+                    "inactive_recognized_at": (
+                        verified_at
+                        if membership_status == "inactive"
+                        else None
+                    ),
+                    "updated_at": verified_at,
+                },
+            )
+        loaded = await self.get_provider_identity_by_id(existing.id)
+        if loaded is None:
+            raise RuntimeError("Provider identity could not be loaded.")
+        return loaded
+
+    async def get_provider_identity(
+        self,
+        *,
+        provider_name: str,
+        provider_subject: str,
+    ) -> ProviderIdentityRecord | None:
+        """Load a provider identity by provider account key."""
+        result = await self.session.execute(
+            text(
+                """
+                SELECT id, provider_name, provider_subject, tenant_id, email,
+                    membership_status, last_successful_verification_at,
+                    inactive_recognized_at
+                FROM provider_identity
+                WHERE provider_name = :provider_name
+                    AND provider_subject = :provider_subject
+                """
+            ),
+            {
+                "provider_name": provider_name,
+                "provider_subject": provider_subject,
+            },
+        )
+        row = result.mappings().one_or_none()
+        if row is None:
+            return None
+        return _provider_identity_from_mapping(row)
+
+    async def get_provider_identity_by_id(
+        self,
+        identity_id: str,
+    ) -> ProviderIdentityRecord | None:
+        """Load a provider identity by stable row identifier."""
+        result = await self.session.execute(
+            text(
+                """
+                SELECT id, provider_name, provider_subject, tenant_id, email,
+                    membership_status, last_successful_verification_at,
+                    inactive_recognized_at
+                FROM provider_identity
+                WHERE id = :id
+                """
+            ),
+            {"id": identity_id},
+        )
+        row = result.mappings().one_or_none()
+        if row is None:
+            return None
+        return _provider_identity_from_mapping(row)
+
+    async def issue_csrf_token(self, identifier: str) -> str:
+        """Bind a fresh anti-forgery token to an active session."""
+        token = secrets.token_urlsafe(32)
+        await self.session.execute(
+            text(
+                """
+                UPDATE server_session
+                SET csrf_token_digest = :csrf_token_digest
+                WHERE session_digest = :session_digest
+                    AND invalidated_at IS NULL
+                """
+            ),
+            {
+                "session_digest": digest_identifier(identifier),
+                "csrf_token_digest": digest_identifier(token),
+            },
+        )
+        return token
+
+    async def csrf_token_matches(
+        self,
+        identifier: str,
+        token: str | None,
+    ) -> bool:
+        """Return whether a submitted CSRF token matches the session."""
+        if token is None:
+            return False
+        record = await self.get_session(identifier)
+        if record is None or record.csrf_token_digest is None:
+            return False
+        return secrets.compare_digest(
+            record.csrf_token_digest,
+            digest_identifier(token),
+        )
+
+    async def invalidate_provider_sessions(
+        self,
+        provider_identity_id: str,
+    ) -> int:
+        """Invalidate all active sessions for a provider identity."""
+        result = await self.session.execute(
+            text(
+                """
+                UPDATE server_session
+                SET invalidated_at = :invalidated_at
+                WHERE provider_identity_id = :provider_identity_id
+                    AND invalidated_at IS NULL
+                """
+            ),
+            {
+                "provider_identity_id": provider_identity_id,
+                "invalidated_at": datetime.now(UTC),
+            },
+        )
+        return result.rowcount
+
     async def get_session(self, identifier: str) -> SessionRecord | None:
         """Load a valid, unexpired session by opaque identifier."""
         record = await self._get_session_by_identifier(identifier)
@@ -227,7 +543,8 @@ class SessionStore:
                     provider_name,
                     provider_subject,
                     verification_state,
-                    verification_nonce
+                    verification_nonce,
+                    csrf_token_digest
                 FROM server_session
                 WHERE session_digest = :session_digest
                     AND invalidated_at IS NULL
@@ -277,6 +594,23 @@ def _session_from_mapping(row: Any) -> SessionRecord:
         provider_subject=row["provider_subject"],
         verification_state=row["verification_state"],
         verification_nonce=row["verification_nonce"],
+        csrf_token_digest=row["csrf_token_digest"],
+    )
+
+
+def _provider_identity_from_mapping(row: Any) -> ProviderIdentityRecord:
+    """Convert a SQLAlchemy mapping to provider identity evidence."""
+    return ProviderIdentityRecord(
+        id=row["id"],
+        provider_name=row["provider_name"],
+        provider_subject=row["provider_subject"],
+        tenant_id=row["tenant_id"],
+        email=row["email"],
+        membership_status=row["membership_status"],
+        last_successful_verification_at=(
+            row["last_successful_verification_at"]
+        ),
+        inactive_recognized_at=row["inactive_recognized_at"],
     )
 
 

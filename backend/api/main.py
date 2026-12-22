@@ -4,22 +4,27 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Cookie, Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.auth import router as auth_router
 from api.db import get_session, initialize_database
-from api.preview_auth import SESSION_COOKIE_NAME
+from api.membership import (
+    AuthorizedSession,
+    require_authorized_session,
+    require_csrf_token,
+)
 from api.preview_auth import router as preview_router
-from api.session_store import SessionRecord, SessionStore
 from api.settings import get_settings
 from api.tasks_repository import TaskRecord, TasksRepository
 
 SessionDependency = Annotated[AsyncSession, Depends(get_session)]
-SessionCookie = Annotated[
-    str | None,
-    Cookie(alias=SESSION_COOKIE_NAME),
+AuthorizedSessionDependency = Annotated[
+    AuthorizedSession,
+    Depends(require_authorized_session),
 ]
+CsrfDependency = Annotated[None, Depends(require_csrf_token)]
 
 
 class HealthResponse(BaseModel):
@@ -53,26 +58,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Shared To-Do List API", lifespan=lifespan)
 
+app.include_router(auth_router)
 if get_settings().preview_mode:
     app.include_router(preview_router)
-
-
-async def _require_preview_session(
-    session: SessionDependency,
-    identifier: SessionCookie = None,
-) -> SessionRecord:
-    if identifier is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
-    record = await SessionStore(session).get_session(identifier)
-    if record is None or record.identity_provenance != "preview":
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
-    return record
-
-
-PreviewSessionDependency = Annotated[
-    SessionRecord,
-    Depends(_require_preview_session),
-]
 
 
 @app.get(
@@ -91,10 +79,10 @@ async def health_check() -> HealthResponse:
     summary="List tasks",
 )
 async def list_tasks(
-    _: PreviewSessionDependency,
+    _: AuthorizedSessionDependency,
     session: SessionDependency,
 ) -> list[TaskResponse]:
-    """List tasks for a signed-in preview session."""
+    """List tasks for an authorized session."""
     repository = TasksRepository(session)
     tasks = await repository.list_tasks()
     return [_task_response(task) for task in tasks]
@@ -108,27 +96,29 @@ async def list_tasks(
 )
 async def create_task(
     payload: CreateTaskRequest,
-    _: PreviewSessionDependency,
+    _: AuthorizedSessionDependency,
+    __: CsrfDependency,
     session: SessionDependency,
 ) -> TaskResponse:
-    """Create a task for a signed-in preview session."""
+    """Create a task for an authorized session."""
     repository = TasksRepository(session)
     task = await repository.create_task(payload.title)
     await session.commit()
     return _task_response(task)
 
 
-@app.post(
-    "/api/tasks/{task_id}/complete",
+@app.put(
+    "/api/tasks/{task_id}/completion",
     response_model=TaskResponse,
     summary="Complete task",
 )
 async def complete_task(
     task_id: str,
-    _: PreviewSessionDependency,
+    _: AuthorizedSessionDependency,
+    __: CsrfDependency,
     session: SessionDependency,
 ) -> TaskResponse:
-    """Mark a task complete for a signed-in preview session."""
+    """Mark a task complete for an authorized session."""
     repository = TasksRepository(session)
     result = await repository.complete_task(task_id)
     await session.commit()
