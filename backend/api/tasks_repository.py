@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -123,6 +124,64 @@ class TasksRepository:
             task=task,
             transitioned=result.rowcount == 1,
         )
+
+    async def seed_starter_task(
+        self,
+        *,
+        seed_key: str,
+        title: str,
+        status: str,
+    ) -> bool:
+        """Create a starter task once using stable seed bookkeeping."""
+        normalized_title = title.strip()
+        if not normalized_title:
+            raise ValueError("Task title is required.")
+        if status not in {OPEN_STATUS, COMPLETED_STATUS}:
+            raise ValueError("Task status is invalid.")
+        result = await self.session.execute(
+            text(
+                """
+                SELECT details
+                FROM seed_bookkeeping
+                WHERE seed_key = :seed_key
+                """
+            ),
+            {"seed_key": seed_key},
+        )
+        if result.mappings().one_or_none() is not None:
+            return False
+
+        task_id = f"seed-{seed_key}"
+        completed_at = (
+            datetime.now(UTC) if status == COMPLETED_STATUS else None
+        )
+        await self.session.execute(
+            text(
+                """
+                INSERT INTO task (id, title, status, completed_at)
+                VALUES (:id, :title, :status, :completed_at)
+                """
+            ),
+            {
+                "id": task_id,
+                "title": normalized_title,
+                "status": status,
+                "completed_at": completed_at,
+            },
+        )
+        await self.session.execute(
+            text(
+                """
+                INSERT INTO seed_bookkeeping (seed_key, details)
+                VALUES (:seed_key, :details)
+                """
+            ),
+            {
+                "seed_key": seed_key,
+                "details": json.dumps({"taskId": task_id}, sort_keys=True),
+            },
+        )
+        return True
 
 
 def _task_from_mapping(row: Any) -> TaskRecord:
