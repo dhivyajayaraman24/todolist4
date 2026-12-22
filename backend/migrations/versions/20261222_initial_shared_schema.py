@@ -167,9 +167,53 @@ def upgrade() -> None:
         sa.Column("details", sa.Text(), nullable=True),
     )
 
+    op.create_table(
+        "audit_event",
+        sa.Column("id", sa.Text(), primary_key=True),
+        sa.Column("event_type", sa.Text(), nullable=False),
+        sa.Column("reason", sa.Text(), nullable=False),
+        sa.Column(
+            "account_id",
+            sa.Text(),
+            sa.ForeignKey("preview_account.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column(
+            "provider_identity_id",
+            sa.Text(),
+            sa.ForeignKey("provider_identity.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column(
+            "task_id",
+            sa.Text(),
+            sa.ForeignKey("task.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column(
+            "occurred_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("CURRENT_TIMESTAMP"),
+        ),
+        sa.Column("metadata", sa.Text(), nullable=True),
+        sa.CheckConstraint(
+            "event_type IN ("
+            "'access_denied', 'task_created', 'task_completed'"
+            ")"
+        ),
+    )
+    op.create_index(
+        "ix_audit_event_type_occurred",
+        "audit_event",
+        ["event_type", "occurred_at"],
+    )
+
 
 def downgrade() -> None:
     """Drop the initial shared schema."""
+    op.drop_index("ix_audit_event_type_occurred", table_name="audit_event")
+    op.drop_table("audit_event")
     op.drop_table("seed_bookkeeping")
     op.drop_table("auth_flow_state")
     op.drop_index(

@@ -10,6 +10,7 @@ from fastapi import Cookie, Depends, Header, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api import provider
+from api.audit import AUDIT_ACCESS_DENIED, AuditRepository
 from api.db import get_session
 from api.preview_auth import SESSION_COOKIE_NAME
 from api.session_store import SessionRecord, SessionStore, _coerce_utc_datetime
@@ -37,19 +38,37 @@ async def require_authorized_session(
 ) -> AuthorizedSession:
     """Require a valid app session and active provider membership."""
     if identifier is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+        await _raise_access_denied(
+            session,
+            status.HTTP_401_UNAUTHORIZED,
+            "missing_session",
+        )
     store = SessionStore(session)
     record = await store.get_session(identifier)
     if record is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+        await _raise_access_denied(
+            session,
+            status.HTTP_401_UNAUTHORIZED,
+            "invalid_session",
+        )
 
     if record.identity_provenance == "preview":
         if settings.preview_mode and not settings.is_hosted:
             return AuthorizedSession(record=record, isolated_preview=True)
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
+        await _raise_access_denied(
+            session,
+            status.HTTP_403_FORBIDDEN,
+            "preview_not_allowed",
+            record,
+        )
 
     if record.identity_provenance != "provider":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
+        await _raise_access_denied(
+            session,
+            status.HTTP_403_FORBIDDEN,
+            "unknown_identity_provenance",
+            record,
+        )
     if record.provider_identity_id is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
 
@@ -60,6 +79,11 @@ async def require_authorized_session(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
     if identity.inactive_recognized_at is not None:
         await store.invalidate_provider_sessions(identity.id)
+        await _record_access_denial(
+            session,
+            "provider_inactive",
+            record,
+        )
         await session.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
     if _positive_evidence_is_fresh(
@@ -84,6 +108,11 @@ async def require_authorized_session(
                 verified_at=datetime.now(UTC),
             )
             await store.invalidate_provider_sessions(identity.id)
+            await _record_access_denial(
+                session,
+                "provider_denied",
+                record,
+            )
             await session.commit()
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN) from exc
         raise HTTPException(
@@ -91,7 +120,12 @@ async def require_authorized_session(
         ) from exc
 
     if account.membership_status != "active":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
+        await _raise_access_denied(
+            session,
+            status.HTTP_403_FORBIDDEN,
+            "provider_inactive",
+            record,
+        )
     await store.upsert_provider_identity(
         provider_name=account.provider_name,
         provider_subject=account.provider_subject,
@@ -114,6 +148,9 @@ async def require_csrf_token(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
     store = SessionStore(session)
     if not await store.csrf_token_matches(identifier, csrf_token):
+        record = await store.get_session(identifier)
+        await _record_access_denial(session, "csrf_failed", record)
+        await session.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
 
 
@@ -122,3 +159,29 @@ def _positive_evidence_is_fresh(value: object) -> bool:
         return False
     verified_at = _coerce_utc_datetime(value)
     return datetime.now(UTC) - verified_at <= POSITIVE_REUSE_WINDOW
+
+
+async def _raise_access_denied(
+    session: AsyncSession,
+    status_code: int,
+    reason: str,
+    record: SessionRecord | None = None,
+) -> None:
+    await _record_access_denial(session, reason, record)
+    await session.commit()
+    raise HTTPException(status_code=status_code)
+
+
+async def _record_access_denial(
+    session: AsyncSession,
+    reason: str,
+    record: SessionRecord | None,
+) -> None:
+    await AuditRepository(session).record_event(
+        event_type=AUDIT_ACCESS_DENIED,
+        reason=reason,
+        account_id=None if record is None else record.account_id,
+        provider_identity_id=(
+            None if record is None else record.provider_identity_id
+        ),
+    )
