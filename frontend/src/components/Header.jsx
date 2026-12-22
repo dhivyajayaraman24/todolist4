@@ -16,6 +16,7 @@ export default function Header({
   onToggleTheme,
 }) {
   const themeLabel = isDark ? 'Switch to light theme' : 'Switch to dark theme';
+  const brandLabel = isSignedIn ? 'Shared To-Do List' : 'Team workspace';
 
   return (
     <header className="site-header">
@@ -23,9 +24,9 @@ export default function Header({
         Skip to main
       </a>
       <div className="shell header-shell">
-        <a className="brand" href="/" aria-label="Shared To-Do List home">
+        <a className="brand" href="/" aria-label={`${brandLabel} home`}>
           <ListMark />
-          <span>Shared To-Do List</span>
+          <span>{brandLabel}</span>
         </a>
         <nav className="header-actions" aria-label="Account and display">
           <button

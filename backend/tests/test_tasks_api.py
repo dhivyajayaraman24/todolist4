@@ -22,7 +22,7 @@ from api.session_store import SessionStore
 from api.settings import Settings, get_settings
 from api.tasks import router as tasks_router
 
-UNUSED_TASK_API_HASH = "-".join(("not", "used", "by", "task", "api"))
+UNUSED_TASK_API_HASH = "not-used-by-task-api"
 
 
 def _sqlite_url(path: Path) -> str:

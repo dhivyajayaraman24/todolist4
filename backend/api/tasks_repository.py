@@ -201,6 +201,18 @@ class TasksRepository:
 
     async def _resolve_task_id(self, task_id: str) -> str:
         """Resolve seed bookkeeping keys while preserving UUID task IDs."""
+        seed_keys = [task_id]
+        if task_id.startswith("seed-"):
+            seed_keys.append(task_id.removeprefix("seed-"))
+
+        for seed_key in seed_keys:
+            stored_task_id = await self._task_id_for_seed_key(seed_key)
+            if stored_task_id is not None:
+                return stored_task_id
+        return task_id
+
+    async def _task_id_for_seed_key(self, seed_key: str) -> str | None:
+        """Return the stored task ID for a seed bookkeeping key."""
         result = await self.session.execute(
             text(
                 """
@@ -209,21 +221,21 @@ class TasksRepository:
                 WHERE seed_key = :seed_key
                 """
             ),
-            {"seed_key": task_id},
+            {"seed_key": seed_key},
         )
         row = result.mappings().one_or_none()
         if row is None:
-            return task_id
+            return None
         details = row["details"]
         if not isinstance(details, str):
-            return task_id
+            return None
         try:
             payload = json.loads(details)
         except json.JSONDecodeError:
-            return task_id
+            return None
         stored_task_id = payload.get("taskId")
         if not isinstance(stored_task_id, str) or not stored_task_id:
-            return task_id
+            return None
         return stored_task_id
 
 

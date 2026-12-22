@@ -1,17 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   ApiError,
-  completeTask,
-  createTask,
   fetchSession,
-  fetchTasks,
   logoutSession,
   previewLogin,
   startProviderSignIn,
 } from './api/session.js';
 import Header from './components/Header.jsx';
 import SignIn from './components/SignIn.jsx';
+import TaskWorkspace from './components/TaskWorkspace.jsx';
 import './styles.css';
 
 const GENERIC_SIGN_IN_ERROR =
@@ -41,110 +39,13 @@ function getInitialTheme() {
   return document.documentElement.dataset.theme === 'dark';
 }
 
-function clearSessionState(setSession, setTasks, setTaskDraft) {
+function clearSessionState(setSession) {
   setSession({
     authenticated: false,
     csrf_token: null,
     mode: 'hosted',
     isolated_preview: false,
   });
-  setTasks([]);
-  setTaskDraft('');
-}
-
-function Workspace({
-  headingRef,
-  isBusy,
-  onCompleteTask,
-  onCreateTask,
-  taskDraft,
-  taskError,
-  tasks,
-  setTaskDraft,
-}) {
-  const openCount = tasks.filter((task) => task.status !== 'completed').length;
-
-  function handleSubmit(event) {
-    event.preventDefault();
-    onCreateTask();
-  }
-
-  return (
-    <section className="workspace" aria-labelledby="workspace-heading">
-      <div className="workspace-top">
-        <div>
-          <h1
-            className="workspace-title"
-            id="workspace-heading"
-            ref={headingRef}
-            tabIndex="-1"
-          >
-            Shared workspace
-          </h1>
-          <p className="workspace-subtitle">
-            One active task list for the team.
-          </p>
-        </div>
-        <span className="count-pill">
-          {openCount} open
-        </span>
-      </div>
-      <div className="task-panel">
-        <form className="task-form" onSubmit={handleSubmit}>
-          <label className="field">
-            <span>Task title</span>
-            <input
-              value={taskDraft}
-              onChange={(event) => setTaskDraft(event.target.value)}
-              placeholder="Add a task for the team"
-              required
-            />
-          </label>
-          <button className="primary-button" type="submit" disabled={isBusy}>
-            Add task
-          </button>
-        </form>
-        {taskError ? (
-          <div className="alert" role="alert">
-            {taskError}
-          </div>
-        ) : null}
-        {tasks.length === 0 ? (
-          <p className="empty-state">No tasks are waiting right now.</p>
-        ) : (
-          <ul className="task-list">
-            {tasks.map((task) => (
-              <li
-                className={
-                  task.status === 'completed'
-                    ? 'task-item task-item-completed'
-                    : 'task-item'
-                }
-                key={task.id}
-              >
-                <div>
-                  <p className="task-title">{task.title}</p>
-                  <p className="task-meta">
-                    {task.status === 'completed' ? 'Completed' : 'Open'}
-                  </p>
-                </div>
-                {task.status === 'completed' ? null : (
-                  <button
-                    className="complete-button"
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onCompleteTask(task.id)}
-                  >
-                    Complete
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </section>
-  );
 }
 
 export default function App({ initialSession = null, initialAuthMessage = null }) {
@@ -159,10 +60,7 @@ export default function App({ initialSession = null, initialAuthMessage = null }
   const [isLeaving, setIsLeaving] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [previewError, setPreviewError] = useState('');
-  const [tasks, setTasks] = useState([]);
-  const [taskDraft, setTaskDraft] = useState('');
-  const [taskError, setTaskError] = useState('');
-  const [isTaskBusy, setIsTaskBusy] = useState(false);
+  const [appMessage, setAppMessage] = useState('');
   const signInHeadingRef = useRef(null);
   const workspaceHeadingRef = useRef(null);
 
@@ -217,37 +115,10 @@ export default function App({ initialSession = null, initialAuthMessage = null }
     signInHeadingRef.current?.focus();
   }, [session?.authenticated, sessionStatus]);
 
-  useEffect(() => {
-    if (!session?.authenticated) {
-      setTasks([]);
-      setTaskDraft('');
-      return undefined;
-    }
-
-    let isCurrent = true;
-    setTaskError('');
-    fetchTasks()
-      .then((nextTasks) => {
-        if (isCurrent) {
-          setTasks(nextTasks);
-        }
-      })
-      .catch((error) => {
-        if (!isCurrent) {
-          return;
-        }
-        if (error instanceof ApiError && [401, 403].includes(error.status)) {
-          clearSessionState(setSession, setTasks, setTaskDraft);
-          setAuthMessage(GENERIC_SIGN_IN_ERROR);
-          return;
-        }
-        setTaskError('Tasks are temporarily unavailable. Try again shortly.');
-      });
-
-    return () => {
-      isCurrent = false;
-    };
-  }, [session?.authenticated]);
+  const handleTaskAuthDenied = useCallback(() => {
+    clearSessionState(setSession);
+    setAuthMessage(GENERIC_SIGN_IN_ERROR);
+  }, []);
 
   function handleProviderSignIn() {
     setIsLeaving(true);
@@ -263,6 +134,7 @@ export default function App({ initialSession = null, initialAuthMessage = null }
       const nextSession = await fetchSession();
       setSession(nextSession);
       setAuthMessage('');
+      setAppMessage('');
     } catch {
       setPreviewError(GENERIC_SIGN_IN_ERROR);
     } finally {
@@ -276,56 +148,14 @@ export default function App({ initialSession = null, initialAuthMessage = null }
       await logoutSession(session?.csrf_token);
     } catch (error) {
       if (!(error instanceof ApiError) || ![401, 403].includes(error.status)) {
-        setTaskError('Sign out is temporarily unavailable. Try again shortly.');
+        setAppMessage('Sign out is temporarily unavailable. Try again shortly.');
         return;
       }
     } finally {
       setIsSigningOut(false);
     }
-    clearSessionState(setSession, setTasks, setTaskDraft);
-  }
-
-  async function handleCreateTask() {
-    const title = taskDraft.trim();
-    if (!title) {
-      return;
-    }
-    setIsTaskBusy(true);
-    setTaskError('');
-    try {
-      const task = await createTask(title, session?.csrf_token);
-      setTasks((currentTasks) => [...currentTasks, task]);
-      setTaskDraft('');
-    } catch (error) {
-      if (error instanceof ApiError && [401, 403].includes(error.status)) {
-        clearSessionState(setSession, setTasks, setTaskDraft);
-        setAuthMessage(GENERIC_SIGN_IN_ERROR);
-        return;
-      }
-      setTaskError('The task could not be added. Try again shortly.');
-    } finally {
-      setIsTaskBusy(false);
-    }
-  }
-
-  async function handleCompleteTask(taskId) {
-    setIsTaskBusy(true);
-    setTaskError('');
-    try {
-      const updatedTask = await completeTask(taskId, session?.csrf_token);
-      setTasks((currentTasks) => currentTasks.map((task) => (
-        task.id === updatedTask.id ? updatedTask : task
-      )));
-    } catch (error) {
-      if (error instanceof ApiError && [401, 403].includes(error.status)) {
-        clearSessionState(setSession, setTasks, setTaskDraft);
-        setAuthMessage(GENERIC_SIGN_IN_ERROR);
-        return;
-      }
-      setTaskError('The task could not be completed. Try again shortly.');
-    } finally {
-      setIsTaskBusy(false);
-    }
+    clearSessionState(setSession);
+    setAppMessage('');
   }
 
   function retrySession() {
@@ -373,16 +203,18 @@ export default function App({ initialSession = null, initialAuthMessage = null }
           </section>
         ) : null}
         {sessionStatus === 'ready' && isSignedIn ? (
-          <Workspace
-            headingRef={workspaceHeadingRef}
-            isBusy={isTaskBusy}
-            onCompleteTask={handleCompleteTask}
-            onCreateTask={handleCreateTask}
-            setTaskDraft={setTaskDraft}
-            taskDraft={taskDraft}
-            taskError={taskError}
-            tasks={tasks}
-          />
+          <>
+            {appMessage ? (
+              <div className="alert" role="alert">
+                {appMessage}
+              </div>
+            ) : null}
+            <TaskWorkspace
+              csrfToken={session?.csrf_token}
+              headingRef={workspaceHeadingRef}
+              onAuthDenied={handleTaskAuthDenied}
+            />
+          </>
         ) : null}
         {sessionStatus === 'ready' && !isSignedIn ? (
           <SignIn
