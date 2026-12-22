@@ -1,0 +1,95 @@
+schema_version: repo-map.v1
+commit: afeb129                      # repo commit this map describes; a mismatch flags a stale map
+
+protected:                           # paths the coding agent must not edit
+  - .codex/
+  - docs/prd.md
+  - docs/ard.md
+
+layers:
+  backend:
+    backend/api/__init__.py: "FastAPI package marker for the simpletodo API modules."
+    backend/api/audit.py: "Audit persistence: AuditRepository.record_event() writes safe access-denied and task mutation events; _safe_metadata() keeps request IDs and sanitized labels only."
+    backend/api/auth.py: "Provider-backed auth routes: GET /api/auth/login starts PKCE/state login, GET /api/auth/callback verifies provider evidence and sets the session cookie, GET /api/auth/session issues CSRF tokens, POST /api/auth/logout invalidates sessions."
+    backend/api/db.py: "Shared async database layer: Database owns the SQLAlchemy engine, Alembic migration startup, session() and transaction() helpers, get_database(), get_session(), and initialize_database()."
+    backend/api/main.py: "FastAPI entrypoint; initializes migrations in lifespan, installs telemetry and safe error handlers, registers auth/preview/task routers, and exposes GET /api/health."
+    backend/api/membership.py: "Authorization boundary: require_authorized_session() enforces valid sessions, preview isolation, provider membership freshness and fail-closed checks; require_csrf_token() protects writes."
+    backend/api/passwords.py: "Preview password helpers: hash_password() and verify_password() implement salted PBKDF2-SHA256 hashes with constant-time comparison."
+    backend/api/preview_auth.py: "Preview-only auth routes: POST /api/auth/preview-login verifies seeded credentials and creates preview sessions; GET /api/preview/login-credentials is flag-gated for BuildIQ."
+    backend/api/provider.py: "Server-side provider adapter: builds simulated or OIDC authorization redirects, verifies callbacks, checks membership endpoints, validates ID tokens, and returns sanitized ProviderSafeError categories."
+    backend/api/seed_demo_access.py: "Idempotent seed command for python -m api.seed_demo_access; validates preview settings, creates the preview account, and seeds realistic open/completed starter tasks in one transaction."
+    backend/api/session_store.py: "Opaque session persistence: SessionStore manages preview accounts, auth flow state, provider identities, sessions, CSRF token digests, invalidation, and identifier hashing."
+    backend/api/settings.py: "Runtime settings: reads database, preview, seed, provider, and telemetry environment variables; normalizes database URLs; enforces hosted PostgreSQL/TLS policy and SQLite fallback."
+    backend/api/tasks.py: "Task API router: GET /api/tasks lists authorized tasks, POST /api/tasks validates and creates open tasks, PUT /api/tasks/{task_id}/completion completes tasks, and returns safe errors."
+    backend/api/tasks_repository.py: "Task persistence repository: TasksRepository creates, lists, loads, completes and seeds tasks; defines TaskRecord, CompletionResult, statuses, and the open-before-completed ordering query."
+    backend/api/telemetry.py: "Safe telemetry helpers and middleware: emits sanitized HTTP, provider, database, backup and task-list metrics with request IDs and operation labels."
+    backend/migrations/env.py: "Alembic runtime configuration; runs migrations with an injected SQLAlchemy connection or a fallback engine."
+    backend/migrations/script.py.mako: "Alembic migration template with upgrade() and downgrade() stubs plus generated revision metadata."
+    backend/migrations/versions/20261222_initial_shared_schema.py: "Initial schema migration; creates task, preview_account, provider_identity, server_session, auth_flow_state, seed_bookkeeping and audit_event tables plus indexes."
+
+  frontend:
+    frontend/src/App.jsx: "Top-level React app shell; manages theme, session bootstrap, provider/preview sign-in, logout, auth messages, focus handoff and TaskWorkspace rendering."
+    frontend/src/api/session.js: "Frontend auth client: ApiError, same-origin request helper, startProviderSignIn(), fetchSession(), previewLogin(), logoutSession(), and re-exported task API calls."
+    frontend/src/api/tasks.js: "Frontend task client: TaskApiError, request helper, fetchTasks(), createTask(), and completeTask() for same-origin /api/tasks routes."
+    frontend/src/components/Header.jsx: "Header component with skip link, brand mark, dark-mode toggle and conditional sign-out button."
+    frontend/src/components/SignIn.jsx: "Sign-in screen; renders provider button or isolated preview credential form, safe auth errors, and decorative checklist artwork."
+    frontend/src/components/TaskComposer.jsx: "Add-task form component with controlled title input, required-title error display and submit button state."
+    frontend/src/components/TaskSections.jsx: "Task list presentation; groups open and completed tasks, shows section counts, complete buttons, completed badges and empty section copy."
+    frontend/src/components/TaskWorkspace.jsx: "Authenticated workspace; loads tasks, handles create/complete flows, refresh failures, auth denial recovery, empty state, status announcements and focus movement."
+    frontend/src/main.jsx: "React bootstrap; mounts App inside StrictMode at #root."
+    frontend/src/styles.css: "Application styling for light/dark themes, sign-in layout, task composer, task sections, alerts, responsive shell and accessible focus states."
+    frontend/src/test/styleMock.cjs: "Jest CSS module stub that maps imported styles to an empty object."
+
+  tests:
+    backend/tests/conftest.py: "pytest setup that adds backend/ to sys.path for API imports."
+    backend/tests/test_health.py: "Backend health test verifying GET /api/health returns 200 and {status: ok}."
+    backend/tests/test_identity_and_access.py: "Async access-control tests for signed-out denial, CSRF failure, hosted preview denial, inactive provider identities, membership freshness and safe callback redirects."
+    backend/tests/test_preview_auth.py: "Preview auth tests for password verification, session cookie creation and SHOW_LOGIN_CREDENTIALS gating."
+    backend/tests/test_provider_auth.py: "Provider auth tests covering simulated accepted/rejected login, signed-out session bootstrap, OIDC ID-token validation and membership endpoint behavior."
+    backend/tests/test_seed_demo_access.py: "Seed command tests for idempotent account/task creation, force reset, configured database use, unsafe setting rejection, user-ready titles and transaction rollback."
+    backend/tests/test_session_store.py: "SessionStore tests for preview account upsert, session creation/invalidation, expiry filtering and one-time auth flow state consumption."
+    backend/tests/test_settings.py: "Settings policy tests for required APP_ENV with DATABASE_URL and hosted PostgreSQL TLS enforcement."
+    backend/tests/test_task_contracts.py: "Task API contract tests for title payload validation, empty list behavior, open/completed ordering, repeated completion, unknown IDs and disallowed completion bodies."
+    backend/tests/test_task_persistence.py: "PostgreSQL-backed persistence workflow tests for cross-user sharing, concurrent completion, seeded preview login, listing, adding and completing tasks."
+    backend/tests/test_tasks_api.py: "Task API integration tests for authorized create/list behavior, blank rejection, shared completion and single audit event creation."
+    backend/tests/test_tasks_repository.py: "Repository tests for backend-scoped SQLite fallback, task creation, grouped listing and one-time completion semantics."
+    e2e/features/feat-000-foundation.feature: "Gherkin foundation scenarios for preview shell health and repeatable isolated bootstrap."
+    e2e/features/feat-001-shared-to-do-list.feature: "Gherkin shared-list scenarios for work-account sign-in, rejection, adding, validation, section grouping, empty state and completion visibility."
+    e2e/fixtures/feat-000-foundation.seed.json: "Foundation e2e seed fixture mapping FAC-001/FAC-002 to starter task records."
+    e2e/fixtures/feat-001-shared-to-do-list.seed.json: "Shared to-do e2e fixture with open/completed tasks and FAC-to-record maps."
+    e2e/support/foundation.ts: "Playwright support utilities for foundation tests: preview seed bootstrap, seed fixture loading, SQLite queries and preview credentials."
+    e2e/support/sharedTodo.ts: "Playwright support utilities for shared-list tests: database reset, sign-in helpers, section/row locators, add-task and expectation helpers."
+    e2e/tests/feat-000/fac-001.spec.ts: "Playwright FAC-001 test for preview availability, visible shell and backend health response."
+    e2e/tests/feat-000/fac-002.spec.ts: "Playwright FAC-002 test for idempotent preview bootstrap, backend login and starter task availability without duplicates."
+    e2e/tests/feat-001/fac-001.spec.ts: "Playwright FAC-001 test for owner and employee sessions seeing the same seeded open/completed shared tasks."
+    e2e/tests/feat-001/fac-002.spec.ts: "Playwright FAC-002 test for rejected provider sign-in feedback and retry affordance."
+    e2e/tests/feat-001/fac-003.spec.ts: "Playwright FAC-003 test for a newly added open task becoming visible in another authorized browser session."
+    e2e/tests/feat-001/fac-004.spec.ts: "Playwright FAC-004 test for empty and whitespace title rejection while the shared list remains empty."
+    e2e/tests/feat-001/fac-005.spec.ts: "Playwright FAC-005 test for open/completed section counts, completed styling and ordering below open tasks."
+    e2e/tests/feat-001/fac-006.spec.ts: "Playwright FAC-006 test for empty-list guidance and adding the first open task."
+    e2e/tests/feat-001/fac-007.spec.ts: "Playwright FAC-007 test for completing another account's task and later visibility as completed."
+    frontend/src/App.test.jsx: "Jest React tests for shell/session behavior, preview login, sign-out, auth errors, empty state, task creation, grouping, completion and failure handling."
+    frontend/src/api/session.test.js: "Jest API-client tests for same-origin session, preview login, task writes with CSRF, logout, error normalization and provider sign-in routing."
+    frontend/src/components/TaskWorkspace.test.jsx: "Jest component tests for retryable task loading, blank validation, trimmed creation payloads, completion announcements and focus behavior."
+
+  config:
+    .gitignore: "Repository ignore rules for dependency folders, build output, Python caches, validation reports, local databases, virtual environments, coverage and environment files."
+    backend/alembic.ini: "Alembic configuration pointing script_location at backend/migrations with logging settings."
+    backend/requirements.txt: "Backend Python dependencies for FastAPI, Uvicorn, SQLAlchemy async, Alembic, database drivers, settings, HTTP provider calls, JWT handling and pytest tooling."
+    buildiq.preview.json: "BuildIQ Preview Contract v1 defining FastAPI and React processes plus the enabled backend seed command with hidden login credentials."
+    e2e/.gitignore: "E2E ignore rules for Playwright output, temporary databases and local node_modules."
+    e2e/package.json: "Playwright project package metadata with the npm test script and pinned @playwright/test dependency."
+    e2e/playwright.config.ts: "Playwright configuration; starts backend and frontend web servers, uses Chromium, traces/screenshots/videos and shared preview SQLite state."
+    frontend/babel.config.cjs: "Babel-Jest configuration using current Node and automatic React JSX runtime presets."
+    frontend/eslint.config.js: "Frontend ESLint flat config for JS/JSX sources and Jest tests, with no-unused-vars and no-undef rules."
+    frontend/index.html: "Vite HTML entrypoint with root mount node and module script for /src/main.jsx."
+    frontend/jest.config.cjs: "Jest configuration for jsdom tests, Babel transforms and CSS import stubbing."
+    frontend/package.json: "Frontend npm metadata, React/Vite dependencies and dev/build/test scripts."
+    frontend/vite.config.js: "Vite React configuration with a development proxy from /api to the local FastAPI backend."
+
+  docs:
+    README.md: "Repository README containing the simpletodo project title."
+    context/repo-map.yaml: "Repository map documenting tracked source, test, config and documentation files for later coding runs."
+    docs/ard.md: "Architecture requirements document for the shared to-do list: components, API contracts, data/security architecture, operations, risks and open questions."
+    docs/hosted-operations.md: "Hosted operations runbook covering staging/production controls, schema initialization, telemetry, alerts and recovery evidence steps."
+    docs/prd.md: "Product requirements document for the shared to-do list: goals, scope, personas, requirements, journeys, constraints, risks and rollout considerations."
