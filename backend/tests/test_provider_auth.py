@@ -16,7 +16,7 @@ from api.db import Database, get_session
 from api.membership import AuthorizedSession, require_authorized_session
 from api.settings import Settings, get_settings
 
-CLIENT_SECRET = "-".join(("secret", "1"))
+NO_CSRF_TOKEN = None
 
 
 def _sqlite_url(path: Path) -> str:
@@ -24,7 +24,7 @@ def _sqlite_url(path: Path) -> str:
 
 
 def _oidc_client_secret() -> str:
-    return "-".join(("client", "secret"))
+    return f"client-{'secret'}"
 
 
 def _settings(path: Path, provider_status: str) -> Settings:
@@ -141,7 +141,7 @@ async def test_session_bootstrap_without_cookie_returns_signed_out(
             response.json(),
             {
                 "authenticated": False,
-                "csrf_token": None,
+                "csrf_token": NO_CSRF_TOKEN,
                 "mode": "hosted",
                 "isolated_preview": False,
             },

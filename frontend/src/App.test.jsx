@@ -53,6 +53,8 @@ function setInputValue(input, value) {
 async function flushUpdates() {
   await act(async () => {});
   await act(async () => {});
+  await act(async () => {});
+  await act(async () => {});
 }
 
 describe('interactive shell behavior', () => {
@@ -88,44 +90,36 @@ describe('interactive shell behavior', () => {
   /**
    * feature_id: bf9f3aea6fba41339361f909678b942e
    * run_id: bf9f3aea6fba41339361f909678b942e
-   * task_id: TASK-003
-   * acceptance_criterion: AC-004
-   * Verifies authenticated access loads and updates the shared workspace.
+   * task_id: TASK-004
+   * acceptance_criterion: AC-006
+   * Verifies an empty task response shows the first-task prompt and a valid
+   * task submission creates the first open row.
    */
-  test('loads tasks and applies workspace task updates', async () => {
-    const firstTask = {
+  test('shows the first-task prompt and adds the first open task', async () => {
+    const createdTask = {
       id: 'task-1',
-      title: 'Confirm vendor pickup',
+      title: 'Confirm the next supply delivery',
       status: 'open',
       created_at: '2026-12-22T00:00:00Z',
       completed_at: null,
     };
-    const createdTask = {
-      id: 'task-2',
-      title: 'Order shipping labels',
-      status: 'open',
-      created_at: '2026-12-22T00:05:00Z',
-      completed_at: null,
-    };
     global.fetch
       .mockResolvedValueOnce(jsonResponse(AUTHENTICATED_SESSION))
-      .mockResolvedValueOnce(jsonResponse([firstTask]))
+      .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse(createdTask, 201))
-      .mockResolvedValueOnce(
-        jsonResponse({
-          ...firstTask,
-          status: 'completed',
-          completed_at: '2026-12-22T00:10:00Z',
-        }),
-      );
+      .mockResolvedValueOnce(jsonResponse([createdTask]));
 
     await renderInteractive(<App />);
 
-    expect(container.textContent).toContain('Shared workspace');
-    expect(container.textContent).toContain('Confirm vendor pickup');
+    expect(container.textContent).toContain('No tasks yet');
+    expect(container.textContent).toContain('Add the first task using the form above.');
+    expect(container.textContent).not.toContain('Open tasks');
 
     await act(async () => {
-      setInputValue(container.querySelector('input'), 'Order shipping labels');
+      setInputValue(
+        container.querySelector('input'),
+        'Confirm the next supply delivery',
+      );
     });
     await act(async () => {
       container
@@ -134,15 +128,170 @@ describe('interactive shell behavior', () => {
     });
     await flushUpdates();
 
-    expect(container.textContent).toContain('Order shipping labels');
-    expect(global.fetch.mock.calls[2][0]).toBe('/api/tasks');
+    expect(container.textContent).toContain('Open tasks');
+    expect(container.textContent).toContain('Confirm the next supply delivery');
+    expect(global.fetch.mock.calls[2]).toEqual([
+      '/api/tasks',
+      expect.objectContaining({
+        body: JSON.stringify({ title: 'Confirm the next supply delivery' }),
+        method: 'POST',
+      }),
+    ]);
+  });
 
+  /**
+   * feature_id: bf9f3aea6fba41339361f909678b942e
+   * run_id: bf9f3aea6fba41339361f909678b942e
+   * task_id: TASK-004
+   * acceptance_criterion: AC-006
+   * Verifies empty or whitespace-only input shows the required-title error.
+   */
+  test('requires a non-blank task title before submitting', async () => {
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(AUTHENTICATED_SESSION))
+      .mockResolvedValueOnce(jsonResponse([]));
+
+    await renderInteractive(<App />);
+
+    const input = container.querySelector('input');
     await act(async () => {
-      container.querySelector('.complete-button').click();
+      setInputValue(input, '   ');
+    });
+    await act(async () => {
+      container
+        .querySelector('.task-form')
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await flushUpdates();
 
-    expect(container.textContent).toContain('Completed');
+    expect(container.textContent).toContain('Enter a task title.');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(input);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      setInputValue(input, 'Restock the packing station');
+    });
+
+    expect(container.textContent).not.toContain('Enter a task title.');
+    expect(input.getAttribute('aria-invalid')).toBe('false');
+  });
+
+  /**
+   * feature_id: bf9f3aea6fba41339361f909678b942e
+   * run_id: bf9f3aea6fba41339361f909678b942e
+   * task_id: TASK-004
+   * acceptance_criterion: AC-007
+   * Verifies mixed task lists group completed rows below open rows and
+   * completion refreshes the groups and count badges.
+   */
+  test('groups completed tasks below open tasks and updates counts after completion', async () => {
+    const firstTask = {
+      id: 'task-1',
+      title: 'Confirm vendor pickup',
+      status: 'open',
+      created_at: '2026-12-22T00:00:00Z',
+      completed_at: null,
+    };
+    const secondTask = {
+      id: 'task-2',
+      title: 'Order shipping labels',
+      status: 'open',
+      created_at: '2026-12-22T00:05:00Z',
+      completed_at: null,
+    };
+    const completedTask = {
+      id: 'task-3',
+      title: 'Post the closing checklist',
+      status: 'completed',
+      created_at: '2026-12-22T00:10:00Z',
+      completed_at: '2026-12-22T00:15:00Z',
+    };
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(AUTHENTICATED_SESSION))
+      .mockResolvedValueOnce(jsonResponse([firstTask, secondTask, completedTask]))
+      .mockResolvedValueOnce(jsonResponse({
+        ...firstTask,
+        status: 'completed',
+        completed_at: '2026-12-22T00:20:00Z',
+      }))
+      .mockResolvedValueOnce(jsonResponse([
+        secondTask,
+        {
+          ...firstTask,
+          status: 'completed',
+          completed_at: '2026-12-22T00:20:00Z',
+        },
+        completedTask,
+      ]));
+
+    await renderInteractive(<App />);
+
+    expect(container.textContent).toContain('Shared To-Do List');
+    expect(container.textContent).toContain('Confirm vendor pickup');
+    expect(container.querySelectorAll('.count-badge')[0].textContent).toBe('2');
+    expect(container.querySelectorAll('.count-badge')[1].textContent).toBe('1');
+    expect(container.textContent.indexOf('Open tasks')).toBeLessThan(
+      container.textContent.indexOf('Completed tasks'),
+    );
+    expect(container.querySelector('.task-row-completed').textContent).toContain(
+      'Completed',
+    );
+
+    await act(async () => {
+      container.querySelector('.complete-icon-button').click();
+    });
+    await flushUpdates();
+
+    expect(container.querySelectorAll('.count-badge')[0].textContent).toBe('1');
+    expect(container.querySelectorAll('.count-badge')[1].textContent).toBe('2');
+    expect(global.fetch.mock.calls[2][0]).toBe('/api/tasks/task-1/completion');
+    expect(document.activeElement.getAttribute('aria-label')).toBe(
+      'Mark complete: Order shipping labels',
+    );
+  });
+
+  /**
+   * feature_id: bf9f3aea6fba41339361f909678b942e
+   * run_id: bf9f3aea6fba41339361f909678b942e
+   * task_id: TASK-004
+   * acceptance_criterion: AC-008
+   * Verifies load and action failures render retryable feedback without empty
+   * list copy or false success.
+   */
+  test('keeps loading and failure states distinct from empty data', async () => {
+    const firstTask = {
+      id: 'task-1',
+      title: 'Confirm vendor pickup',
+      status: 'open',
+      created_at: '2026-12-22T00:00:00Z',
+      completed_at: null,
+    };
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(AUTHENTICATED_SESSION))
+      .mockResolvedValueOnce(jsonResponse({}, 503))
+      .mockResolvedValueOnce(jsonResponse([firstTask]))
+      .mockResolvedValueOnce(jsonResponse({}, 503));
+
+    await renderInteractive(<App />);
+
+    expect(container.textContent).toContain('Tasks are temporarily unavailable.');
+    expect(container.textContent).not.toContain('No tasks yet');
+
+    await act(async () => {
+      container.querySelector('.task-state button').click();
+    });
+    await flushUpdates();
+
+    expect(container.textContent).toContain('Confirm vendor pickup');
+
+    await act(async () => {
+      container.querySelector('.complete-icon-button').click();
+    });
+    await flushUpdates();
+
+    expect(container.textContent).toContain('The task could not be completed.');
+    expect(container.textContent).not.toContain('Task completed.');
     expect(global.fetch.mock.calls[3][0]).toBe(
       '/api/tasks/task-1/completion',
     );
@@ -164,7 +313,7 @@ describe('interactive shell behavior', () => {
 
     expect(container.textContent).toContain('Sign in');
     expect(container.textContent).toContain("Sign-in didn't succeed.");
-    expect(container.textContent).not.toContain('Shared workspace');
+    expect(container.textContent).not.toContain('Shared To-Do List');
   });
 
   /**
@@ -221,7 +370,7 @@ describe('interactive shell behavior', () => {
     });
     await flushUpdates();
 
-    expect(container.textContent).toContain('Shared workspace');
+    expect(container.textContent).toContain('Shared To-Do List');
     expect(global.fetch.mock.calls[0][0]).toBe('/api/auth/preview-login');
     expect(global.fetch.mock.calls[1][0]).toBe('/api/auth/session');
   });
@@ -289,7 +438,7 @@ test('renders the workspace when session access is authenticated', () => {
     />,
   );
 
-  expect(html).toContain('Shared workspace');
+  expect(html).toContain('Shared To-Do List');
   expect(html).toContain('Sign out');
 });
 

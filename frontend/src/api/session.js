@@ -61,21 +61,4 @@ export async function logoutSession(csrfToken) {
   });
 }
 
-export async function fetchTasks() {
-  return request('/api/tasks');
-}
-
-export async function createTask(title, csrfToken) {
-  return request('/api/tasks', {
-    method: 'POST',
-    body: JSON.stringify({ title }),
-    csrfToken,
-  });
-}
-
-export async function completeTask(taskId, csrfToken) {
-  return request(`/api/tasks/${taskId}/completion`, {
-    method: 'PUT',
-    csrfToken,
-  });
-}
+export { completeTask, createTask, fetchTasks } from './tasks.js';
